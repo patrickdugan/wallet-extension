@@ -3,9 +3,12 @@ import { debounce } from 'debounce';
 
 import { storage } from '@/background/webapi';
 
-const persistStorage = (name: string, obj: object) => {
-  debounce(storage.set(name, obj), 1000);
-};
+const persistStorage = (name: string) =>
+  debounce((obj: object) => {
+    storage.set(name, obj).catch((err) => {
+      console.error(`[persistStore] failed to persist "${name}":`, err);
+    });
+  }, 1000);
 
 interface CreatePersistStoreParams<T> {
   name: string;
@@ -28,12 +31,14 @@ const createPersistStore = async <T extends object>({
     }
   }
 
+  const save = persistStorage(name);
+
   const createProxy = <A extends object>(obj: A): A =>
     new Proxy(obj, {
       set(target, prop, value) {
         target[prop] = value;
 
-        persistStorage(name, target);
+        save(target);
 
         return true;
       },
@@ -42,7 +47,7 @@ const createPersistStore = async <T extends object>({
         if (Reflect.has(target, prop)) {
           Reflect.deleteProperty(target, prop);
 
-          persistStorage(name, target);
+          save(target);
         }
 
         return true;

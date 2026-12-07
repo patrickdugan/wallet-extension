@@ -35,6 +35,8 @@ class UnlockManager {
 
 const unlockManager = new UnlockManager();
 
+const BLOCKED_RPC_METHODS = new Set(['__proto__', 'constructor', 'prototype']);
+
 const isSignApproval = (type: string) => {
   const SIGN_APPROVALS = ['SignText', 'SignPsbt', 'SignTx', 'SignData'];
   return SIGN_APPROVALS.includes(type);
@@ -47,9 +49,19 @@ const flowContext = flow
     const {
       data: { method }
     } = ctx.request;
+    if (typeof method !== 'string') {
+      throw ethErrors.rpc.invalidRequest({
+        message: 'method must be a string'
+      });
+    }
     ctx.mapMethod = underline2Camelcase(method);
 
-    if (!providerController[ctx.mapMethod]) {
+    if (
+      BLOCKED_RPC_METHODS.has(ctx.mapMethod) ||
+      Object.prototype.hasOwnProperty.call(Object.prototype, ctx.mapMethod) ||
+      !Object.prototype.hasOwnProperty.call(providerController, ctx.mapMethod) ||
+      typeof providerController[ctx.mapMethod] !== 'function'
+    ) {
       throw ethErrors.rpc.methodNotFound({
         message: `method [${method}] doesn't has corresponding handler`,
         data: ctx.request.data
@@ -89,6 +101,12 @@ const flowContext = flow
       if (!permissionService.hasPermission(origin)) {
         if (['getAccounts'].includes(mapMethod)) {
           return [];
+        }
+        // SAFE methods skip the earlier unlock gate, so unlock explicitly before queuing a Connect
+        // approval. Otherwise BoostScreen routes to UnlockScreen while Connect is pending.
+        if (!keyringService.memStore.getState().isUnlocked) {
+          ctx.request.requestedApproval = true;
+          await unlockManager.getUnlockPromise();
         }
         ctx.request.requestedApproval = true;
         const connectResult = await notificationService.requestApproval(

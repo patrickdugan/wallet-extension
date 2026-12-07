@@ -1,6 +1,8 @@
+let mockIsUnlocked = true;
+
 jest.mock('@/background/service', () => ({
   keyringService: {
-    memStore: { getState: () => ({ isUnlocked: true }) }
+    memStore: { getState: () => ({ isUnlocked: mockIsUnlocked }) }
   },
   notificationService: {
     requestApproval: jest.fn().mockResolvedValue({}),
@@ -32,6 +34,7 @@ const mockHasPermission = permissionService.hasPermission as jest.Mock;
 
 describe('rpcFlow getPermissions exemption', () => {
   beforeEach(() => {
+    mockIsUnlocked = true;
     mockHasPermission.mockReset();
     mockRequestApproval.mockClear();
     mockRequestApproval.mockResolvedValue({});
@@ -68,5 +71,39 @@ describe('rpcFlow getPermissions exemption', () => {
     });
 
     expect(mockRequestApproval).toHaveBeenCalled();
+  });
+
+  it('requests unlock BEFORE Connect when a SAFE method is called by an unconnected site while locked', async () => {
+    mockIsUnlocked = false;
+    mockHasPermission.mockReturnValue(false);
+    // Simulate unlock completing on the first approval call
+    mockRequestApproval.mockImplementationOnce(async (req) => {
+      expect(req).toEqual({ lock: true });
+      mockIsUnlocked = true;
+      return {};
+    });
+
+    await rpcFlow({
+      data: { method: 'getBalance', params: {} },
+      session: { origin: 'https://untrusted.example', name: 'Untrusted', icon: '' }
+    });
+
+    expect(mockRequestApproval).toHaveBeenNthCalledWith(1, { lock: true });
+    expect(mockRequestApproval).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ approvalComponent: 'Connect' }),
+      expect.any(Object)
+    );
+  });
+
+  it('rejects Object.prototype property names as unknown RPC methods', async () => {
+    for (const method of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      await expect(
+        rpcFlow({
+          data: { method, params: {} },
+          session: { origin: 'https://clawchats.app', name: 'ClawChat', icon: '' }
+        })
+      ).rejects.toThrow(/doesn't has corresponding handler/);
+    }
   });
 });

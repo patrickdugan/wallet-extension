@@ -55,7 +55,7 @@ import { toOpcatNetwork, toPsbtNetwork } from '@opcat-labs/wallet-sdk/lib/networ
 import { ContactBookItem } from '../service/contactBook';
 import { OpenApiService } from '../service/openapi';
 import { ConnectedSite } from '../service/permission';
-import { psbtFromBase64, psbtFromHex } from '../utils/psbt';
+import { psbtFromBase64, psbtFromHex, stripPsbtSignatures } from '../utils/psbt';
 import { formatUserToSignInputs, selectAccountInputs } from '../utils/toSignInputs';
 import BaseController from './base';
 import { KeyringSigner } from '../utils/keyringSigner';
@@ -544,6 +544,12 @@ export class WalletController extends BaseController {
   };
 
   signData = async (data: string, type = 'ecdsa') => {
+    if (!preferenceService.getEnableSignData()) {
+      throw new Error('signData is disabled in wallet settings');
+    }
+    if (!data || typeof data !== 'string' || !/^[0-9a-fA-F]{64}$/.test(data)) {
+      throw new Error('data must be a 32-byte (64-character) hex string');
+    }
     const account = preferenceService.getCurrentAccount();
     if (!account) throw new Error('no current account');
     return keyringService.signData(account.pubkey, data, type);
@@ -770,28 +776,19 @@ export class WalletController extends BaseController {
     to,
     amount,
     feeRate,
-    btcUtxos
+    btcUtxos,
+    autoSign = false
   }: {
     to: string;
     amount: number;
     feeRate: number;
     btcUtxos?: UTXO[];
+    autoSign?: boolean;
   }) => {
     const account = preferenceService.getCurrentAccount();
     if (!account) throw new Error('no current account');
 
     const networkType = this.getNetworkType();
-    
-    // Get keyring for signing
-    const keyring = await this.getCurrentKeyring();
-    if (!keyring) throw new Error('no current keyring');
-    const _keyring = keyringService.keyrings[keyring.index];
-
-    const signer = new KeyringSigner(
-      account,
-      _keyring,
-      toOpcatNetwork(networkType)
-    )
 
     // Get UTXOs if not provided
     if (!btcUtxos) {
@@ -814,9 +811,7 @@ export class WalletController extends BaseController {
       data: utxo.data || ''
     }));
 
-    console.log('extUtxos', extUtxos)
-
-    // Build ExtPsbt
+    // Build ExtPsbt (kept unsigned until explicit user confirmation unless autoSign is requested)
     const psbt = new ExtPsbt({ network: toOpcatNetwork(networkType) });
 
     // Add inputs
@@ -835,8 +830,13 @@ export class WalletController extends BaseController {
     // Seal the PSBT
     psbt.seal();
 
-    // Sign and finalize
-    await psbt.signAndFinalize(signer);
+    if (autoSign) {
+      const keyring = await this.getCurrentKeyring();
+      if (!keyring) throw new Error('no current keyring');
+      const _keyring = keyringService.keyrings[keyring.index];
+      const signer = new KeyringSigner(account, _keyring, toOpcatNetwork(networkType));
+      await psbt.signAndFinalize(signer);
+    }
 
     return psbt.toHex();
   };
@@ -844,30 +844,20 @@ export class WalletController extends BaseController {
   sendAllBTC = async ({
     to,
     feeRate,
-    enableRBF,
-    btcUtxos
+    enableRBF: _enableRBF,
+    btcUtxos,
+    autoSign = false
   }: {
     to: string;
     feeRate: number;
     enableRBF: boolean;
     btcUtxos?: UTXO[];
+    autoSign?: boolean;
   }) => {
-    
     const account = preferenceService.getCurrentAccount();
     if (!account) throw new Error('no current account');
 
     const networkType = this.getNetworkType();
-    
-    // Get keyring for signing
-    const keyring = await this.getCurrentKeyring();
-    if (!keyring) throw new Error('no current keyring');
-    const _keyring = keyringService.keyrings[keyring.index];
-
-    const signer = new KeyringSigner(
-      account,
-      _keyring,
-      toOpcatNetwork(networkType)
-    )
 
     // Get UTXOs if not provided
     if (!btcUtxos) {
@@ -890,9 +880,7 @@ export class WalletController extends BaseController {
       data: utxo.data || ''
     }));
 
-    console.log('extUtxos', extUtxos)
-
-    // Build ExtPsbt
+    // Build ExtPsbt (kept unsigned until explicit user confirmation unless autoSign is requested)
     const psbt = new ExtPsbt({ network: toOpcatNetwork(networkType) });
 
     // Add inputs
@@ -903,11 +891,15 @@ export class WalletController extends BaseController {
     // Seal the PSBT
     psbt.seal();
 
-    // Sign and finalize
-    await psbt.signAndFinalize(signer);
+    if (autoSign) {
+      const keyring = await this.getCurrentKeyring();
+      if (!keyring) throw new Error('no current keyring');
+      const _keyring = keyringService.keyrings[keyring.index];
+      const signer = new KeyringSigner(account, _keyring, toOpcatNetwork(networkType));
+      await psbt.signAndFinalize(signer);
+    }
 
     return psbt.toHex();
-
   }
 
   pushTx = async (rawtx: string) => {
@@ -1217,7 +1209,8 @@ export class WalletController extends BaseController {
   };
 
   decodePsbt = (psbtHex: string, website: string) => {
-    return openapiService.decodePsbt(psbtHex, website);
+    // Never transmit signed/broadcastable PSBTs to the external decoding service.
+    return openapiService.decodePsbt(stripPsbtSignatures(psbtHex), website);
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

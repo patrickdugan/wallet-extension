@@ -48,14 +48,18 @@ export function useIsReady() {
 export function useUnlockCallback() {
   const dispatch = useAppDispatch();
   const wallet = useWallet();
-  const [, resolveApproval] = useApproval();
+  const [getApproval, resolveApproval] = useApproval();
   return useCallback(
     async (password: string) => {
       await wallet.unlock(password);
       dispatch(globalActions.update({ isUnlocked: true }));
-      resolveApproval();
+      const approval = await getApproval();
+      // Only resolve an explicit unlock gate; never auto-approve a queued Connect or signing request.
+      if (approval?.lock) {
+        resolveApproval();
+      }
     },
-    [dispatch, wallet]
+    [dispatch, wallet, getApproval, resolveApproval]
   );
 }
 

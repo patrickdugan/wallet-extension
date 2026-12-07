@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 
-import { Button, Card, Column, Content, Footer, Header, Icon, Input, Layout, Row, Text } from '@/ui/components';
-import { useTools } from '@/ui/components/ActionComponent';
+import { Button, Card, Column, Content, Footer, Header, Input, Layout, Row, Text } from '@/ui/components';
 import { Loading } from '@/ui/components/ActionComponent/Loading';
 import WebsiteBar from '@/ui/components/WebsiteBar';
 import { useI18n } from '@/ui/hooks/useI18n';
-import { copyToClipboard, useApproval, useWallet } from '@/ui/utils';
+import { useApproval, useWallet } from '@/ui/utils';
 
 interface Props {
   params: {
@@ -46,8 +45,6 @@ export default function SignData({ params: { data, session } }: Props) {
         setReady(true);
       });
   }, []);
-
-  const tools = useTools();
 
   const [inputValue, setInputValue] = useState('');
   const [understand, setUnderstand] = useState(false);
@@ -129,16 +126,8 @@ export default function SignData({ params: { data, session } }: Props) {
               'only_sign_this_message_if_you_fully_understand_the_content_and_trust_the_requesting_site_or_you_could_be_agreeing_to_give_away_your_funds_and_nfts'
             )}
           />
-          <Row
-            itemsCenter
-            gap="sm"
-            onClick={() => {
-              copyToClipboard(AGREEMENT_TEXT).then(() => {
-                tools.toastSuccess(t('copied'));
-              });
-            }}>
+          <Row itemsCenter gap="sm">
             <Text text={`${t('enter')} “${AGREEMENT_TEXT}” ${t('to_continue')}`} preset="bold" />
-            <Icon icon="copy" color="textDim" />
           </Row>
           <Input
             preset="text"

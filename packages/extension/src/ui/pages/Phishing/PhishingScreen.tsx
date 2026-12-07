@@ -1,30 +1,80 @@
-import { useSearchParams } from 'react-router-dom';
+import { useMemo } from 'react';
 
 import { useI18n } from '@/ui/hooks/useI18n';
 
 import { WALLET_NAME } from '@/shared/constant';
 import './PhishingScreen.css';
 
+const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i;
+
+function normalizeHostname(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+}
+
+/**
+ * Resolve a safe destination URL for the "proceed anyway" button.
+ * Only permits http(s) URLs whose hostname matches (or is a subdomain of) the displayed hostname,
+ * preventing open redirects or navigation to extension/javascript URLs via the `href` query param.
+ */
+export function resolveSafeProceedUrl(rawHostname: string | null, rawHref: string | null): string | null {
+  if (!rawHostname) return null;
+  const cleanHost = normalizeHostname(rawHostname);
+  if (!cleanHost || cleanHost.length > 253 || !HOSTNAME_RE.test(cleanHost)) {
+    return null;
+  }
+
+  if (rawHref) {
+    try {
+      const parsed = new URL(rawHref);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        const parsedHost = normalizeHostname(parsed.hostname);
+        if (parsedHost === cleanHost || parsedHost.endsWith(`.${cleanHost}`)) {
+          return parsed.href;
+        }
+      }
+    } catch {
+      // Fall back to reconstructed HTTPS URL for the validated hostname
+    }
+  }
+
+  return `https://${cleanHost}`;
+}
+
+function readQueryParams(): URLSearchParams {
+  if (window.location.search) {
+    return new URLSearchParams(window.location.search);
+  }
+  const hashQueryIdx = window.location.hash.indexOf('?');
+  if (hashQueryIdx !== -1) {
+    return new URLSearchParams(window.location.hash.slice(hashQueryIdx + 1));
+  }
+  return new URLSearchParams();
+}
+
 const PhishingScreen = () => {
-  const [searchParams] = useSearchParams();
-  const hostname = searchParams.get('hostname');
-  const href = searchParams.get('href');
+  const { hostname, safeProceedUrl } = useMemo(() => {
+    const searchParams = readQueryParams();
+    const rawHostname = searchParams.get('hostname');
+    const rawHref = searchParams.get('href');
+    const cleanHost = rawHostname && HOSTNAME_RE.test(normalizeHostname(rawHostname)) ? normalizeHostname(rawHostname) : '';
+    return {
+      hostname: cleanHost,
+      safeProceedUrl: resolveSafeProceedUrl(rawHostname, rawHref)
+    };
+  }, []);
   const { t } = useI18n();
 
   const handleProceed = async () => {
-    // Send message to background to proceed (one-time bypass, not adding to whitelist)
+    if (!hostname || !safeProceedUrl) {
+      return;
+    }
+    // Send message to background to proceed (session bypass)
     await chrome.runtime.sendMessage({
       type: 'SKIP_PHISHING_PROTECTION',
       hostname
     });
 
-    // Redirect to the original URL if available
-    if (href) {
-      window.location.href = href;
-    } else {
-      // Fallback to hostname if full URL is not available
-      window.location.href = `https://${hostname}`;
-    }
+    window.location.href = safeProceedUrl;
   };
 
   return (

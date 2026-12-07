@@ -44,3 +44,23 @@ export function estimatePsbtFeeInfo(psbtHex: string): {
   const feeRate = estimatedSize > 0 ? actualFee / estimatedSize : 0;
   return { estimatedSize, actualFee, feeRate };
 }
+
+/**
+ * Strip signature fields from a PSBT before sending it to an external decoding API so that a
+ * pre-signed or partially signed transaction cannot be extracted and broadcast by the backend.
+ */
+export function stripPsbtSignatures(psbtHex: string): string {
+  try {
+    const psbt = Psbt.fromHex(psbtHex);
+    for (const input of psbt.data.inputs) {
+      delete input.partialSig;
+      delete input.finalScriptSig;
+      delete input.finalScriptWitness;
+      delete input.tapKeySig;
+      delete input.tapScriptSig;
+    }
+    return psbt.toHex();
+  } catch {
+    return psbtHex;
+  }
+}

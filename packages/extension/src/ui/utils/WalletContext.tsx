@@ -158,9 +158,16 @@ export interface WalletController {
     enableRBF: boolean;
     memo?: string;
     memos?: string[];
+    autoSign?: boolean;
   }): Promise<string>;
 
-  sendAllBTC(data: { to: string; btcUtxos: UTXO[]; feeRate: number; enableRBF: boolean }): Promise<string>;
+  sendAllBTC(data: {
+    to: string;
+    btcUtxos: UTXO[];
+    feeRate: number;
+    enableRBF: boolean;
+    autoSign?: boolean;
+  }): Promise<string>;
 
 
   pushTx(rawtx: string): Promise<string>;

@@ -12,7 +12,7 @@ import wallet from '../wallet';
 
 import { psbtFromHex, estimatePsbtFeeInfo } from '@/background/utils/psbt';
 import { assertNonAccountBip32Path } from '@opcat-labs/wallet-sdk/lib/keyring';
-import { findSighashNoneInputs } from '@/background/utils/toSignInputs';
+import { findNonSighashAllInputs } from '@/background/utils/toSignInputs';
 import { formatPsbtHex } from '@/ui/utils/psbt-utils';
 
 
@@ -216,9 +216,14 @@ class ProviderController extends BaseController {
       throw new Error('satoshis is required')
     }
   }])
-  sendBitcoin = async ({ approvalRes: { psbtHex }, ...args }) => {
-    console.log('sendBitcoin', args)
+  sendBitcoin = async ({ approvalRes: { psbtHex, signed } }) => {
     const psbt = psbtFromHex(psbtHex);
+    const account = await wallet.getCurrentAccount();
+    // Software keyrings sign only after explicit user approval (prepareSendBTC builds an unsigned PSBT).
+    if (!(signed === true && account?.type === KEYRING_TYPE.KeystoneKeyring)) {
+      const toSignInputs = await wallet.formatOptionsToSignInputs(psbt);
+      await wallet.signPsbt(psbt, toSignInputs, true);
+    }
     const tx = psbt.extractTransaction(true);
     const rawtx = tx.toHex()
     return await wallet.pushTx(rawtx)
@@ -241,10 +246,20 @@ class ProviderController extends BaseController {
     }
   }
 
-  @Reflect.metadata('APPROVAL', ['SignData', () => {
-    // todo check text
+  @Reflect.metadata('APPROVAL', ['SignData', (req) => {
+    const params = req.data.params || {};
+    if (!params.data || typeof params.data !== 'string' || !/^[0-9a-fA-F]{64}$/.test(params.data)) {
+      throw new Error('data must be a 32-byte (64-character) hex string');
+    }
+    if (params.type && params.type !== 'ecdsa') {
+      throw new Error('Unsupported signData type');
+    }
   }])
   signData = async ({ data: { params: { data, type } } }) => {
+    const enabled = await wallet.getEnableSignData();
+    if (!enabled) {
+      throw ethErrors.provider.unauthorized('signData is disabled in wallet settings');
+    }
     return wallet.signData(data, type)
   }
 
@@ -523,13 +538,15 @@ class ProviderController extends BaseController {
       throw new Error('SmallPay only supports P2PKH wallets');
     }
 
-    // Analyze inputs: calculate wallet input value and total input value
-    // Uses ExtPsbt.getInputOutput() which handles opcat layer's custom UTXO encoding
-    let walletInputValue = 0n;
+    // Analyze inputs: calculate wallet input value and record exact P2PKH wallet input indices.
+    // Uses ExtPsbt.getInputOutput() which handles opcat layer's custom UTXO encoding.
+    let walletInputValue = BigInt(0);
+    const walletInputIndexes = new Set<number>();
     const walletScriptHex = walletScript.toString('hex');
     for (let i = 0; i < psbt.data.inputs.length; i++) {
       let scriptHex: string | null = null;
       let inputValue: bigint | null = null;
+      let inputDataLength = 0;
 
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -537,6 +554,7 @@ class ProviderController extends BaseController {
         if (inputOutput) {
           scriptHex = Buffer.from(inputOutput.script).toString('hex');
           inputValue = BigInt(inputOutput.value);
+          inputDataLength = inputOutput.data ? inputOutput.data.length : 0;
         }
       } catch {
         // Fallback to standard PSBT fields
@@ -554,26 +572,33 @@ class ProviderController extends BaseController {
 
       // Match wallet inputs by script (address comparison)
       if (scriptHex && scriptHex === walletScriptHex && inputValue != null) {
+        if (inputDataLength > 0) {
+          throw new Error('SmallPay cannot auto-spend UTXOs with attached on-chain data');
+        }
         walletInputValue += inputValue;
+        walletInputIndexes.add(i);
       }
     }
 
-    if (walletInputValue === 0n) {
+    if (walletInputValue === BigInt(0)) {
       throw new Error('SmallPay: no wallet inputs found in PSBT');
     }
 
-    // Calculate wallet output value (outputs going back to wallet)
-    let walletOutputValue = 0n;
+    // Calculate wallet output value (plain P2PKH outputs with empty OPCAT data going back to wallet)
+    let walletOutputValue = BigInt(0);
     for (const output of psbt.txOutputs) {
       const outputScriptHex = Buffer.from(output.script).toString('hex');
-      if (outputScriptHex === walletScriptHex) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const outputData = (output as any).data;
+      const hasAttachedData = outputData && outputData.length > 0;
+      if (outputScriptHex === walletScriptHex && !hasAttachedData) {
         walletOutputValue += BigInt(output.value);
       }
     }
 
     // User net cost = wallet inputs - wallet outputs (what the user actually spends)
     const userNetCost = walletInputValue - walletOutputValue;
-    if (userNetCost < 0n) {
+    if (userNetCost < BigInt(0)) {
       throw new Error('Invalid PSBT: wallet outputs exceed wallet inputs');
     }
     // Reject if amount exceeds single payment limit
@@ -586,10 +611,26 @@ class ProviderController extends BaseController {
     // Estimate fee using ExtPsbt's proper size calculation (handles data/OP_RETURN outputs)
     const { feeRate } = estimatePsbtFeeInfo(psbtHex);
     const toSignInputs = await wallet.formatOptionsToSignInputs(psbt, params.options);
-    // No approval screen can warn the user here, and a SIGHASH_NONE signature commits to none of the
-    // outputs the limit checks above were computed from, so it is refused outright.
-    if (findSighashNoneInputs(psbt.data.inputs, toSignInputs).length > 0) {
-      throw new Error('SmallPay does not auto-sign SIGHASH_NONE inputs');
+    if (toSignInputs.length === 0) {
+      throw new Error('SmallPay: no inputs selected for signing');
+    }
+    // Ensure SmallPay never signs an input that was not counted in walletInputValue (e.g. a
+    // non-P2PKH / covenant / CAT20 / CAT721 input passed via options.toSignInputs) or duplicates.
+    const seenSignIndexes = new Set<number>();
+    for (const input of toSignInputs) {
+      if (!walletInputIndexes.has(input.index)) {
+        throw new Error(`SmallPay only auto-signs counted P2PKH wallet inputs (rejected input ${input.index})`);
+      }
+      if (seenSignIndexes.has(input.index)) {
+        throw new Error(`SmallPay: duplicate toSignInput index ${input.index}`);
+      }
+      seenSignIndexes.add(input.index);
+    }
+    // No approval screen can warn the user here: require strict SIGHASH_ALL (0x01) so every input
+    // and every output (including change) verified by the limit checks above is cryptographically
+    // committed. Rejects SIGHASH_NONE, SIGHASH_SINGLE, and ANYONECANPAY variants alike.
+    if (findNonSighashAllInputs(psbt.data.inputs, toSignInputs).length > 0) {
+      throw new Error('SmallPay only auto-signs SIGHASH_ALL (0x01) inputs');
     }
 
     // Reserve the amount against the 24h limit before the first await, so concurrent requests

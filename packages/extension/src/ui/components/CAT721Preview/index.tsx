@@ -64,12 +64,13 @@ export default function CAT721Preview({ collectionId, contentType, localId, onCl
   const style = $stylePresets[preset];
 
   const contentBaseUrl = useCAT721NFTContentBaseUrl();
+  const contentUrl = `${contentBaseUrl}/api/v1/collections/${encodeURIComponent(collectionId)}/localId/${encodeURIComponent(localId)}/content`;
   return (
     <Column gap="zero" onClick={onClick} style={{}} testid={TestIds.CAT721.NFT_ITEM} data-local-id={localId}>
       {contentType && contentType.includes('html') ? (
         <div style={{ position: 'relative', width: style.width, height: style.height }}>
           <Iframe
-            preview={`${contentBaseUrl}/api/v1/collections/${collectionId}/localId/${localId}/content`}
+            preview={contentUrl}
             style={{ width: style.width, height: style.height, borderTopLeftRadius: style.borderTopLeftRadius, borderTopRightRadius: style.borderTopRightRadius }}
           />
           {onClick && (
@@ -78,7 +79,7 @@ export default function CAT721Preview({ collectionId, contentType, localId, onCl
         </div>
       ) : (
         <Image
-          src={`${contentBaseUrl}/api/v1/collections/${collectionId}/localId/${localId}/content`}
+          src={contentUrl}
           width={style.width}
           height={style.height}
           style={{

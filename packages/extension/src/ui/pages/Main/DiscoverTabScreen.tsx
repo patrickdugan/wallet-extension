@@ -14,7 +14,7 @@ import { useAppList, useBannerList, useHasNewBanner, useLastFetchInfo } from '@/
 import { discoveryActions } from '@/ui/state/discovery/reducer';
 import { useAppDispatch } from '@/ui/state/hooks';
 import { useChainType } from '@/ui/state/settings/hooks';
-import { useWallet } from '@/ui/utils';
+import { openSafeExternalUrl, useWallet } from '@/ui/utils';
 
 import { useNavigate } from '../MainRoute';
 import { SwitchChainModal } from '../Settings/SwitchChainModal';
@@ -25,7 +25,7 @@ function BannerItem({ img, link }: { img: string; link: string }) {
     <Row
       justifyCenter
       onClick={() => {
-        window.open(link);
+        openSafeExternalUrl(link);
       }}>
       <Image
         src={img}
@@ -64,7 +64,7 @@ function AppItem({ info, onClick }: { info: AppInfo; onClick?: () => void }) {
         }
 
         if (info.url) {
-          window.open(info.url);
+          openSafeExternalUrl(info.url);
           return;
         }
 

@@ -227,6 +227,23 @@ export function formatSessionIcon(session: { origin: string; icon: string; name:
   return iconUrl;
 }
 
+export function openSafeExternalUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const isHttps = parsed.protocol === 'https:';
+    const isLocalHttp =
+      parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (!isHttps && !isLocalHttp) {
+      return false;
+    }
+    window.open(parsed.href, '_blank', 'noopener,noreferrer');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isValidBech32Address(address: string) {
   try {
     if (!address) {

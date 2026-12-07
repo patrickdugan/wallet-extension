@@ -10,7 +10,7 @@ import { useCurrentAccount } from '@/ui/state/accounts/hooks';
 import { useChain } from '@/ui/state/settings/hooks';
 import { colors } from '@/ui/theme/colors';
 import { fontSizes } from '@/ui/theme/font';
-import { useWallet } from '@/ui/utils';
+import { openSafeExternalUrl, useWallet } from '@/ui/utils';
 import { CloseOutlined } from '@ant-design/icons';
 
 // todo: remove this file
@@ -84,7 +84,7 @@ export default function DisclaimerModal({ channelType, onClose }: { channelType:
             wallet
               .createBuyCoinPaymentUrl(chain.unit, currentAccount.address, channelType)
               .then((url) => {
-                window.open(url);
+                openSafeExternalUrl(url);
               })
               .catch((e) => {
                 tools.toastError(e.message);

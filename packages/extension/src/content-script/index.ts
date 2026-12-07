@@ -19,7 +19,7 @@ const chromeRuntimeSendMessage: typeof chrome.runtime.sendMessage = ((...args: a
 async function checkPhishing() {
   try {
     const hostname = window.location.hostname;
-    const isPhishing = await new Promise((resolve) => {
+    const isPhishing = await new Promise<boolean>((resolve) => {
       chromeRuntimeSendMessage(
         {
           type: 'CHECK_PHISHING',
@@ -32,7 +32,7 @@ async function checkPhishing() {
             resolve(false);
             return;
           }
-          resolve(response);
+          resolve(Boolean(response?.isPhishing));
         }
       );
     });
@@ -46,7 +46,8 @@ async function checkPhishing() {
         chromeRuntimeSendMessage(
           {
             type: 'REDIRECT_TO_PHISHING_PAGE',
-            hostname
+            hostname,
+            url: window.location.href
           },
           () => {
             if (chrome.runtime.lastError) {
@@ -210,102 +211,6 @@ document.addEventListener('visibilitychange', () => {
     checkPhishing();
   }
 });
-
-// Add network error detection
-window.addEventListener(
-  'error',
-  (event) => {
-    // Check if target is an image or link element
-    if (event.target instanceof HTMLImageElement) {
-      const url = event.target.src;
-      if (url) {
-        chromeRuntimeSendMessage({
-          type: 'REPORT_NETWORK_ERROR',
-          url,
-          error: 'Image load failed',
-          status: 'error'
-        });
-      }
-    } else if (event.target instanceof HTMLAnchorElement) {
-      const url = event.target.href;
-      if (url) {
-        chromeRuntimeSendMessage({
-          type: 'REPORT_NETWORK_ERROR',
-          url,
-          error: 'Link load failed',
-          status: 'error'
-        });
-      }
-    }
-  },
-  true
-);
-
-// Add fetch error detection
-const originalFetch = window.fetch;
-window.fetch = async function (...args) {
-  try {
-    const response = await originalFetch.apply(this, args);
-    if (!response.ok) {
-      const requestUrl =
-        typeof args[0] === 'string' ? args[0] : args[0] instanceof URL ? args[0].href : (args[0] as Request).url;
-
-      chromeRuntimeSendMessage({
-        type: 'REPORT_NETWORK_ERROR',
-        url: requestUrl,
-        error: `HTTP ${response.status}`,
-        status: response.status
-      });
-    }
-    return response;
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-
-    const requestUrl =
-      typeof args[0] === 'string' ? args[0] : args[0] instanceof URL ? args[0].href : (args[0] as Request).url;
-
-    chromeRuntimeSendMessage({
-      type: 'REPORT_NETWORK_ERROR',
-      url: requestUrl,
-      error: errorMessage,
-      status: 'network_error'
-    });
-    throw error;
-  }
-};
-
-// Add XHR error detection
-const originalXHROpen = XMLHttpRequest.prototype.open;
-XMLHttpRequest.prototype.open = function (
-  method: string,
-  url: string | URL,
-  async = true,
-  username?: string | null,
-  password?: string | null
-) {
-  this.addEventListener('error', () => {
-    chromeRuntimeSendMessage({
-      type: 'REPORT_NETWORK_ERROR',
-      url: url.toString(),
-      error: 'XHR failed',
-      status: this.status
-    });
-  });
-
-  this.addEventListener('load', () => {
-    if (this.status >= 400) {
-      chromeRuntimeSendMessage({
-        type: 'REPORT_NETWORK_ERROR',
-        url: url.toString(),
-        error: `HTTP ${this.status}`,
-        status: this.status
-      });
-    }
-  });
-
-  // Call original with correct arguments
-  return originalXHROpen.call(this, method, url, async, username || null, password || null);
-};
 
 // Navigation is not intercepted here: both handlers awaited a background round-trip before
 // calling preventDefault(), which cannot cancel an already-dispatched default action. Blocking is

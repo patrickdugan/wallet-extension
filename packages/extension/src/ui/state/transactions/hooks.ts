@@ -1,12 +1,11 @@
 import { useCallback, useMemo } from 'react';
 
-import { KEYRING_TYPE } from '@/shared/constant';
 import { RawTxInfo, ToAddressInfo, UTXO } from '@/shared/types';
 import { useTools } from '@/ui/components/ActionComponent';
 import { useI18n } from '@/ui/hooks/useI18n';
 import { satoshisToBTC, sleep, useWallet } from '@/ui/utils';
 
-import { psbtFromHex } from '@/background/utils/psbt';
+import { ExtPsbt } from '@opcat-labs/scrypt-ts-opcat';
 import { AppState } from '..';
 import { useAccountAddress, useCurrentAccount } from '../accounts/hooks';
 import { accountActions } from '../accounts/reducer';
@@ -28,7 +27,6 @@ export function usePrepareSendBTCCallback() {
   const fromAddress = useAccountAddress();
   const utxos = useUtxos();
   const fetchUtxos = useFetchUtxosCallback();
-  const account = useCurrentAccount();
   const { t } = useI18n();
   return useCallback(
     async ({
@@ -82,10 +80,10 @@ export function usePrepareSendBTCCallback() {
         });
       }
 
-      const psbt = psbtFromHex(psbtHex)
-
-      const rawtx = account.type === KEYRING_TYPE.KeystoneKeyring ? '' : psbt.extractTransaction(true).toHex();
-      const fee = account.type === KEYRING_TYPE.KeystoneKeyring ? 0 : psbt.getFee();
+      const psbt = ExtPsbt.fromHex(psbtHex);
+      // Transaction remains unsigned until explicit user confirmation (no pre-approval signing).
+      const rawtx = '';
+      const fee = Number(psbt.inputAmount - psbt.outputAmount);
 
       dispatch(
         transactionsActions.updateBitcoinTx({

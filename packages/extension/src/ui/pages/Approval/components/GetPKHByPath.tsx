@@ -55,11 +55,18 @@ export default function GetPKHByPath({ params: { data, session } }: Props) {
           </Card>
 
           <Card style={{ marginTop: 16, backgroundColor: 'rgba(255, 193, 7, 0.1)' }}>
-            <Text
-              text={t('get_pkh_by_path_warning')}
-              preset="sub"
-              color="warning"
-            />
+            <Column gap="sm">
+              <Text
+                text={t('get_pkh_by_path_warning')}
+                preset="sub"
+                color="warning"
+              />
+              <Text
+                text="Approving grants this site ongoing Derive PKH permission for non-account paths until revoked in Connected Sites."
+                preset="sub"
+                color="warning"
+              />
+            </Column>
           </Card>
         </Column>
       </Content>

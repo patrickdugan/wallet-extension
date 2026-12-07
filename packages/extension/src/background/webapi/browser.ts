@@ -177,6 +177,10 @@ export function browserRuntimeId(): string {
   return browser.runtime.id;
 }
 
+export function browserRuntimeGetURL(path: string): string {
+  return browser.runtime.getURL(path);
+}
+
 export function browserRuntimeOnInstalled(listener) {
   browser.runtime.onInstalled.addListener(listener);
 }

@@ -44,7 +44,7 @@ const RETRY_DELAY = 60 * 60 * 1000; // 1 hour retry delay
 const MAX_RETRIES = 3;
 
 /** Every parent suffix of a hostname, longest first, down to the registrable two-label form. */
-function hostnameSuffixes(hostname: string): string[] {
+export function hostnameSuffixes(hostname: string): string[] {
   const labels = hostname.split('.');
   const suffixes: string[] = [];
   for (let i = 0; i <= labels.length - 2; i++) {

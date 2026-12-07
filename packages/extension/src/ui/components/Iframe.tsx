@@ -12,7 +12,8 @@ const Iframe = ({ preview, style, ref, onLoad }: IframeProps) => {
         style={Object.assign({}, { pointerEvents: 'auto' }, style)}
         src={preview}
         onLoad={onLoad}
-        sandbox="allow-same-origin"
+        sandbox=""
+        referrerPolicy="no-referrer"
         scrolling="no"
         loading="lazy"></iframe>
     ),

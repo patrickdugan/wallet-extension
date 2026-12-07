@@ -61,11 +61,18 @@ export default function ECDH({ params: { data, session } }: Props) {
           </Card>
 
           <Card style={{ marginTop: 16, backgroundColor: 'rgba(255, 193, 7, 0.1)' }}>
-            <Text
-              text={t('ecdh_warning')}
-              preset="sub"
-              color="warning"
-            />
+            <Column gap="sm">
+              <Text
+                text={t('ecdh_warning')}
+                preset="sub"
+                color="warning"
+              />
+              <Text
+                text="Approving grants this site ongoing ECDH permission until revoked in Connected Sites."
+                preset="sub"
+                color="warning"
+              />
+            </Column>
           </Card>
         </Column>
       </Content>
