@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { findNonSighashAllInputs } from '@/background/utils/toSignInputs';
 import { KEYRING_TYPE } from '@/shared/constant';
 import { KeystoneSignEnum } from '@/shared/constant/KeystoneSignType';
 import { RiskType, TxType } from '@/shared/types';
@@ -86,11 +87,7 @@ export default function SignPsbt({
   const actualHandleCancel = handleCancel || defaultHandleCancel;
 
   const defaultHandleConfirm = (res) => {
-    let signed = true;
-    if (type === TxType.SIGN_TX && currentAccount.type !== KEYRING_TYPE.KeystoneKeyring) {
-      signed = false;
-    }
-    console.log('SignPsbt handleConfirm', res, txInfo);
+    const signed = currentAccount.type === KEYRING_TYPE.KeystoneKeyring;
     resolveApproval({
       psbtHex: (res ?? txInfo).psbtHex,
       signed
@@ -128,15 +125,17 @@ export default function SignPsbt({
     [txInfo.decodedPsbt]
   );
 
+  const hasSighashSingleRisk = useMemo(
+    () => txInfo.decodedPsbt.risks.some((r) => r.type === RiskType.SIGHASH_SINGLE),
+    [txInfo.decodedPsbt]
+  );
+
   const canChanged = useMemo(() => {
-    let val = true;
-    txInfo.decodedPsbt.inputInfos.forEach((v) => {
-      if (v.address === address && (!v.sighashType || v.sighashType === 1)) {
-        val = false;
-      }
-    });
-    return val;
-  }, [txInfo.decodedPsbt, address]);
+    if (txInfo.toSignInputs.length === 0) {
+      return false;
+    }
+    return findNonSighashAllInputs(txInfo.decodedPsbt.inputInfos, txInfo.toSignInputs).length > 0;
+  }, [txInfo.decodedPsbt, txInfo.toSignInputs]);
 
   // condition render
   if (loading) {
@@ -178,6 +177,16 @@ export default function SignPsbt({
               <Icon icon="alert" color="danger" />
               <Text
                 text="This request asks for a SIGHASH_NONE signature: the signature will not commit to the outputs below, so the requester can spend the signed input however it likes."
+                color="danger"
+                preset="sub"
+              />
+            </Row>
+          )}
+          {hasSighashSingleRisk && (
+            <Row itemsCenter gap="sm">
+              <Icon icon="alert" color="danger" />
+              <Text
+                text="This request asks for a SIGHASH_SINGLE signature: outputs at other indices (such as your change output) are not committed and can be redirected after signing."
                 color="danger"
                 preset="sub"
               />

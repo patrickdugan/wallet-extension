@@ -205,7 +205,9 @@ export enum RiskType {
   UNCONFIRMED_UTXO,
   MULTIPLE_ASSETS,
   LOW_FEE_RATE,
-  HIGH_FEE_RATE
+  HIGH_FEE_RATE,
+  SIGHASH_SINGLE,
+  SIGHASH_ANYONECANPAY
 }
 
 export interface Risk {

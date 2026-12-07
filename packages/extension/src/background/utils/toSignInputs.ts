@@ -6,6 +6,8 @@ import { AddressUserToSignInput, PublicKeyUserToSignInput, ToSignInput, UserToSi
 
 export const SIGHASH_ALL = 0x01;
 export const SIGHASH_NONE = 0x02;
+export const SIGHASH_SINGLE = 0x03;
+export const SIGHASH_ANYONECANPAY = 0x80;
 // Low bits select the output-commitment mode; 0x80 (ANYONECANPAY) only affects inputs.
 const SIGHASH_OUTPUT_MASK = 0x1f;
 
@@ -38,6 +40,18 @@ export function isSighashNone(sighashType: number): boolean {
   return (sighashType & SIGHASH_OUTPUT_MASK) === SIGHASH_NONE;
 }
 
+export function isSighashSingle(sighashType: number): boolean {
+  return (sighashType & SIGHASH_OUTPUT_MASK) === SIGHASH_SINGLE;
+}
+
+export function hasAnyoneCanPay(sighashType: number): boolean {
+  return (sighashType & SIGHASH_ANYONECANPAY) !== 0;
+}
+
+export function isStrictSighashAll(sighashType: number): boolean {
+  return sighashType === SIGHASH_ALL;
+}
+
 /**
  * The type the signer will actually use. Mirrors scrypt-ts-opcat Psbt.getHashForSig: the type
  * declared on the PSBT input wins, then the first whitelisted type, then SIGHASH_ALL.
@@ -54,6 +68,46 @@ export function effectiveSighashType(declared: number | undefined, sighashTypes?
 export function findSighashNoneInputs(inputs: { sighashType?: number }[], toSignInputs: ToSignInput[]): number[] {
   return toSignInputs
     .filter((v) => isSighashNone(effectiveSighashType(inputs[v.index]?.sighashType, v.sighashTypes)))
+    .map((v) => v.index);
+}
+
+/**
+ * Indexes of inputs about to be signed with SIGHASH_SINGLE (commits only to output[i], leaving
+ * change or other outputs uncommitted).
+ */
+export function findSighashSingleInputs(inputs: { sighashType?: number }[], toSignInputs: ToSignInput[]): number[] {
+  return toSignInputs
+    .filter((v) => isSighashSingle(effectiveSighashType(inputs[v.index]?.sighashType, v.sighashTypes)))
+    .map((v) => v.index);
+}
+
+/**
+ * Indexes of inputs about to be signed with SIGHASH_ANYONECANPAY (0x80), allowing inputs to be
+ * added or replaced after signing.
+ */
+export function findAnyoneCanPayInputs(inputs: { sighashType?: number }[], toSignInputs: ToSignInput[]): number[] {
+  return toSignInputs
+    .filter((v) => hasAnyoneCanPay(effectiveSighashType(inputs[v.index]?.sighashType, v.sighashTypes)))
+    .map((v) => v.index);
+}
+
+/**
+ * Indexes of inputs whose effective sighash type (or any whitelisted sighash type) is not strictly
+ * SIGHASH_ALL (0x01). Used by SmallPay auto-signing where every input and output verified against
+ * spending limits must be cryptographically committed.
+ */
+export function findNonSighashAllInputs(inputs: { sighashType?: number }[], toSignInputs: ToSignInput[]): number[] {
+  return toSignInputs
+    .filter((v) => {
+      const effective = effectiveSighashType(inputs[v.index]?.sighashType, v.sighashTypes);
+      if (!isStrictSighashAll(effective)) {
+        return true;
+      }
+      if (v.sighashTypes && v.sighashTypes.some((t) => !isStrictSighashAll(t))) {
+        return true;
+      }
+      return false;
+    })
     .map((v) => v.index);
 }
 

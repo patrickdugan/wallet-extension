@@ -8,9 +8,15 @@ import { AddressType } from '@opcat-labs/wallet-sdk/lib/types';
 import {
   checkInputIndex,
   effectiveSighashType,
+  findAnyoneCanPayInputs,
+  findNonSighashAllInputs,
   findSighashNoneInputs,
+  findSighashSingleInputs,
   formatUserToSignInputs,
+  hasAnyoneCanPay,
   isSighashNone,
+  isSighashSingle,
+  isStrictSighashAll,
   PsbtLike,
   selectAccountInputs,
   SIGHASH_ALL
@@ -131,5 +137,34 @@ describe('sighash inspection', () => {
     ];
     expect(findSighashNoneInputs(inputs, toSign)).toEqual([0, 1]);
     expect(findSighashNoneInputs(inputs, [{ index: 2, publicKey: pubkey }])).toEqual([]);
+  });
+
+  it('identifies SIGHASH_SINGLE, ANYONECANPAY, and any non-SIGHASH_ALL inputs', () => {
+    expect(isSighashSingle(0x03)).toBe(true);
+    expect(isSighashSingle(0x83)).toBe(true);
+    expect(isSighashSingle(0x01)).toBe(false);
+    expect(hasAnyoneCanPay(0x81)).toBe(true);
+    expect(hasAnyoneCanPay(0x83)).toBe(true);
+    expect(hasAnyoneCanPay(0x01)).toBe(false);
+    expect(isStrictSighashAll(0x01)).toBe(true);
+    expect(isStrictSighashAll(0x81)).toBe(false);
+
+    const inputs = [
+      { sighashType: undefined },
+      { sighashType: 0x03 },
+      { sighashType: undefined },
+      { sighashType: 0x81 }
+    ];
+    const toSign = [
+      { index: 0, publicKey: pubkey },
+      { index: 1, publicKey: pubkey },
+      { index: 2, publicKey: pubkey, sighashTypes: [0x83] },
+      { index: 3, publicKey: pubkey }
+    ];
+    expect(findSighashSingleInputs(inputs, toSign)).toEqual([1, 2]);
+    expect(findAnyoneCanPayInputs(inputs, toSign)).toEqual([2, 3]);
+    expect(findNonSighashAllInputs(inputs, toSign)).toEqual([1, 2, 3]);
+    // Whitelist containing any non-SIGHASH_ALL entry is also flagged for SmallPay
+    expect(findNonSighashAllInputs(inputs, [{ index: 0, publicKey: pubkey, sighashTypes: [0x01, 0x03] }])).toEqual([0]);
   });
 });

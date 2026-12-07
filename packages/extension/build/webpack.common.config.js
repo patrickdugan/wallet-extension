@@ -34,8 +34,8 @@ const config = (env) => {
 
   const shouldUseSourceMap = false;
   const imageInlineSizeLimit = parseInt(process.env.IMAGE_INLINE_SIZE_LIMIT || '10000');
-  const isEnvDevelopment = true;
-  const isEnvProduction = false;
+  const isEnvProduction = env.config === 'pro';
+  const isEnvDevelopment = !isEnvProduction;
   const shouldUseReactRefresh = false;
   const hasJsxRuntime = (() => {
     if (process.env.DISABLE_NEW_JSX_TRANSFORM === 'true') {
@@ -58,7 +58,7 @@ const config = (env) => {
         loader: MiniCssExtractPlugin.loader,
         // css is located in `static/css`, use '../../' to locate index.html folder
         // in production `paths.publicUrlOrPath` can be a relative path
-        options: paths.publicUrlOrPath.startsWith('.') ? { publicPath: '../../' } : {}
+        options: paths.publicUrlOrPath && paths.publicUrlOrPath.startsWith('.') ? { publicPath: '../../' } : {}
       },
       {
         loader: require.resolve('css-loader'),
@@ -168,7 +168,8 @@ const config = (env) => {
       'content-script': paths.rootResolve('src/content-script/index.ts'),
       pageProvider: paths.rootResolve('src/content-script/pageProvider/index.ts'),
       ui: paths.rootResolve('src/ui/index.tsx'),
-      sidepanel: paths.rootResolve('src/ui/index.tsx')
+      sidepanel: paths.rootResolve('src/ui/index.tsx'),
+      phishing: paths.rootResolve('src/ui/phishing.tsx')
     },
     output: {
       path: paths.dist,
@@ -479,6 +480,12 @@ const config = (env) => {
         template: paths.indexHtml,
         chunks: ['ui'],
         filename: 'index.html'
+      }),
+      new HtmlWebpackPlugin({
+        inject: true,
+        template: paths.phishingHtml,
+        chunks: ['phishing'],
+        filename: 'phishing.html'
       }),
       new HtmlWebpackPlugin({
         inject: true,

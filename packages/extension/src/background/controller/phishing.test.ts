@@ -1,7 +1,5 @@
 import { PhishingMessageType } from '@/background/constant/PhishingMessageType';
 
-import phishingService from '../service/phishing';
-
 type MessageListener = (
   message: Record<string, unknown>,
   sender: chrome.runtime.MessageSender,
@@ -10,9 +8,30 @@ type MessageListener = (
 
 let listener: MessageListener;
 let updateDynamicRules: jest.Mock;
+const originalManifestEnv = process.env.manifest;
+
+async function loadFreshPhishingModules() {
+  const phishingService = (await import('../service/phishing')).default;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const service = phishingService as any;
+  service.config = {
+    version: 3,
+    hosts: ['evil.example'],
+    lastFetchTime: Date.now(),
+    cacheExpireTime: 24 * 60 * 60 * 1000
+  };
+  service.temporaryWhitelist = new Set();
+  service.changeListeners = [];
+  service.updateSets();
+
+  const controller = (await import('./phishing')).default;
+  controller.init();
+  return { controller, phishingService };
+}
 
 beforeEach(() => {
   jest.resetModules();
+  process.env.manifest = 'mv3';
   updateDynamicRules = jest.fn().mockResolvedValue(undefined);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -35,26 +54,24 @@ beforeEach(() => {
       ResourceType: { MAIN_FRAME: 'main_frame' }
     }
   };
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const service = phishingService as any;
-  service.config = {
-    version: 3,
-    hosts: ['evil.example'],
-    lastFetchTime: Date.now(),
-    cacheExpireTime: 24 * 60 * 60 * 1000
-  };
-  service.temporaryWhitelist = new Set();
-  service.changeListeners = [];
-  service.updateSets();
 });
+
+afterAll(() => {
+  process.env.manifest = originalManifestEnv;
+});
+
+const warningPageSender = {
+  id: 'test-extension-id',
+  url: 'chrome-extension://test-extension-id/phishing.html?hostname=evil.example'
+} as chrome.runtime.MessageSender;
 
 describe('SKIP_PHISHING_PROTECTION', () => {
   it('acknowledges only after the redirect rule for that host is gone', async () => {
     // The warning page navigates as soon as this responds. Answering before the rule update lands
     // sends the user straight back to the warning page.
-    const controller = (await import('./phishing')).default;
-    controller.init();
+    await loadFreshPhishingModules();
+    // Wait for initial rule build from init()
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     let ruleUpdateResolve: () => void = () => undefined;
     updateDynamicRules.mockImplementation(
@@ -67,13 +84,13 @@ describe('SKIP_PHISHING_PROTECTION', () => {
     const sendResponse = jest.fn();
     const handled = listener(
       { type: PhishingMessageType.SKIP_PHISHING_PROTECTION, hostname: 'evil.example' },
-      {} as chrome.runtime.MessageSender,
+      warningPageSender,
       sendResponse
     );
 
     // Keeping the message channel open is what allows an async response at all.
     expect(handled).toBe(true);
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sendResponse).not.toHaveBeenCalled();
 
     ruleUpdateResolve();
@@ -82,19 +99,54 @@ describe('SKIP_PHISHING_PROTECTION', () => {
   });
 
   it('still acknowledges when the rule update fails, so the user is not stuck', async () => {
-    const controller = (await import('./phishing')).default;
-    controller.init();
+    await loadFreshPhishingModules();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     updateDynamicRules.mockRejectedValue(new Error('no rules today'));
 
     const sendResponse = jest.fn();
     listener(
       { type: PhishingMessageType.SKIP_PHISHING_PROTECTION, hostname: 'evil.example' },
-      {} as chrome.runtime.MessageSender,
+      warningPageSender,
       sendResponse
     );
 
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sendResponse).toHaveBeenCalledWith({ success: true });
+  });
+
+  it('rejects SKIP_PHISHING_PROTECTION from non-warning-page senders (e.g. content scripts)', async () => {
+    const { phishingService } = await loadFreshPhishingModules();
+
+    const sendResponse = jest.fn();
+    const handled = listener(
+      { type: PhishingMessageType.SKIP_PHISHING_PROTECTION, hostname: 'evil.example' },
+      { id: 'test-extension-id', url: 'https://evil.example/' } as chrome.runtime.MessageSender,
+      sendResponse
+    );
+
+    expect(handled).toBe(false);
+    expect(sendResponse).toHaveBeenCalledWith({ error: 'Unauthorized sender' });
+    expect(phishingService.getTemporaryWhitelist()).toEqual([]);
+  });
+
+  it('suppresses apex DNR rule when a subdomain is whitelisted', async () => {
+    await loadFreshPhishingModules();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    updateDynamicRules.mockClear();
+
+    const sendResponse = jest.fn();
+    listener(
+      { type: PhishingMessageType.SKIP_PHISHING_PROTECTION, hostname: 'sub.evil.example' },
+      warningPageSender,
+      sendResponse
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(updateDynamicRules).toHaveBeenCalledWith(
+      expect.objectContaining({
+        addRules: []
+      })
+    );
   });
 });

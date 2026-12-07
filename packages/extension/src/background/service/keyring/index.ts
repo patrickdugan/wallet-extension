@@ -1,8 +1,9 @@
 /// fork from https://github.com/MetaMask/KeyringController/blob/master/index.js
 import * as bip39 from 'bip39';
-import encryptor from 'browser-passworder';
 import { EventEmitter } from 'events';
 import log from 'loglevel';
+
+import encryptor from '@/background/utils/vaultEncryptor';
 
 import { ADDRESS_TYPES, EVENTS, KEYRING_TYPE } from '@/shared/constant';
 import eventBus from '@/shared/eventBus';
@@ -155,6 +156,40 @@ class KeyringService extends EventEmitter {
   password: string | null = null;
   private isUnlocking = false;
   private cachedDisplayedKeyring: DisplayedKeyring[] | null = null;
+  private failedPasswordAttempts = 0;
+  private nextUnlockAllowedAt = 0;
+
+  private static readonly MIN_PASSWORD_LENGTH = 8;
+  private static readonly MAX_FREE_ATTEMPTS = 5;
+  private static readonly MAX_BACKOFF_MS = 60_000;
+
+  private assertPasswordLength(password: string) {
+    if (typeof password !== 'string' || password.length < KeyringService.MIN_PASSWORD_LENGTH) {
+      throw new Error(`Password must be at least ${KeyringService.MIN_PASSWORD_LENGTH} characters`);
+    }
+  }
+
+  private assertNotRateLimited() {
+    const now = Date.now();
+    if (now < this.nextUnlockAllowedAt) {
+      const waitSeconds = Math.ceil((this.nextUnlockAllowedAt - now) / 1000);
+      throw new Error(`Too many failed password attempts. Try again in ${waitSeconds}s`);
+    }
+  }
+
+  private recordPasswordFailure() {
+    this.failedPasswordAttempts += 1;
+    if (this.failedPasswordAttempts >= KeyringService.MAX_FREE_ATTEMPTS) {
+      const exponent = this.failedPasswordAttempts - KeyringService.MAX_FREE_ATTEMPTS;
+      const delay = Math.min(KeyringService.MAX_BACKOFF_MS, 1000 * Math.pow(2, exponent));
+      this.nextUnlockAllowedAt = Date.now() + delay;
+    }
+  }
+
+  private resetPasswordFailures() {
+    this.failedPasswordAttempts = 0;
+    this.nextUnlockAllowedAt = 0;
+  }
 
   constructor() {
     super();
@@ -183,6 +218,7 @@ class KeyringService extends EventEmitter {
     if (this.isBooted() || this.hasVault()) {
       throw new Error('wallet is already initialized');
     }
+    this.assertPasswordLength(password);
     this.password = password;
     const encryptBooted = await this.encryptor.encrypt(password, 'true');
     this.store.updateState({ booted: encryptBooted });
@@ -432,6 +468,15 @@ class KeyringService extends EventEmitter {
       this.keyrings = await this.unlockKeyrings(password);
       this.cachedDisplayedKeyring = null;
 
+      // Transparently migrate legacy 10k-iteration vaults to 600k-iteration PBKDF2 in one update.
+      const { booted, vault } = this.store.getState();
+      if (this.encryptor.needsUpgrade(booted) || this.encryptor.needsUpgrade(vault)) {
+        const serializedKeyrings = await this._serializeAllKeyrings();
+        const upgradedVault = await this.encryptor.encrypt(password, serializedKeyrings as unknown as Buffer);
+        const upgradedBooted = await this.encryptor.encrypt(password, 'true');
+        this.store.updateState({ booted: upgradedBooted, vault: upgradedVault });
+      }
+
       this.setUnlocked();
       return this.fullUpdate();
     } catch (e) {
@@ -446,6 +491,7 @@ class KeyringService extends EventEmitter {
     if (this.isUnlocking) {
       throw new Error(t('change_password_already_in_progress'));
     }
+    this.assertPasswordLength(newPassword);
     this.isUnlocking = true;
 
     try {
@@ -489,11 +535,18 @@ class KeyringService extends EventEmitter {
    * @param {string} password
    */
   verifyPassword = async (password: string): Promise<void> => {
+    this.assertNotRateLimited();
     const encryptedBooted = this.store.getState().booted;
     if (!encryptedBooted) {
       throw new Error(t('cannot_unlock_without_a_previous_vault'));
     }
-    await this.encryptor.decrypt(password, encryptedBooted);
+    try {
+      await this.encryptor.decrypt(password, encryptedBooted);
+      this.resetPasswordFailures();
+    } catch (e) {
+      this.recordPasswordFailure();
+      throw e;
+    }
   };
 
   /**

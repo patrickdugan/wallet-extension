@@ -17,7 +17,7 @@ import {
   smallPayService
 } from './service';
 import { storage } from './webapi';
-import { browserRuntimeId, browserRuntimeOnConnect, browserRuntimeOnInstalled } from './webapi/browser';
+import { browserRuntimeGetURL, browserRuntimeId, browserRuntimeOnConnect, browserRuntimeOnInstalled } from './webapi/browser';
 
 // Chrome SidePanel API type declarations
 declare global {
@@ -109,11 +109,65 @@ phishingController.init();
 // This must be done at top level to ensure the listener is registered even after service worker restart
 walletController.setupAutoLockAlarmListener();
 
+const BLOCKED_DISPATCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function isCallableMethod(target: any, method: unknown): method is string {
+  if (typeof method !== 'string' || BLOCKED_DISPATCH_KEYS.has(method)) {
+    return false;
+  }
+  if (Object.prototype.hasOwnProperty.call(Object.prototype, method)) {
+    return false;
+  }
+  return typeof target?.[method] === 'function';
+}
+
+function isTrustedExtensionPageSender(sender?: chrome.runtime.MessageSender): boolean {
+  if (!sender || sender.id !== browserRuntimeId()) {
+    return false;
+  }
+  const extensionOriginPrefix = browserRuntimeGetURL('');
+  if (typeof sender.url !== 'string' || !sender.url.startsWith(extensionOriginPrefix)) {
+    return false;
+  }
+  // If hosted in a tab, require the tab itself to be an extension page as well.
+  if (sender.tab?.url && !sender.tab.url.startsWith(extensionOriginPrefix)) {
+    return false;
+  }
+  return true;
+}
+
+function getTrustedPageOrigin(sender?: chrome.runtime.MessageSender): string | null {
+  // Reject subframes: the provider is only injected into top-level frames.
+  if (sender?.frameId !== undefined && sender.frameId !== 0) {
+    return null;
+  }
+  const rawUrl = sender?.url || sender?.tab?.url;
+  if (!rawUrl) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+const INTERNAL_STAYALIVE_PORT = 'CT_Internal_port_alive';
+
 // for page provider
 browserRuntimeOnConnect((port) => {
+  if (port.name === INTERNAL_STAYALIVE_PORT) {
+    return;
+  }
+
   if (port.name === 'popup' || port.name === 'notification' || port.name === 'tab' || port.name === 'sidepanel') {
     // The wallet-controller channel is for the extension's own pages only.
-    if (port.sender?.id !== browserRuntimeId()) {
+    if (!isTrustedExtensionPageSender(port.sender)) {
       log.warn('rejected wallet-controller port from', port.sender?.id, port.sender?.url);
       port.disconnect();
       return;
@@ -122,30 +176,30 @@ browserRuntimeOnConnect((port) => {
     const pm = new PortMessage(port as any);
     pm.listen((data) => {
       if (data?.type) {
+        const params = Array.isArray(data.params) ? data.params : [];
         switch (data.type) {
           case 'broadcast':
             eventBus.emit(data.method, data.params);
             break;
           case 'openapi':
-            if (walletController.openapi[data.method]) {
+            if (isCallableMethod(walletController.openapi, data.method)) {
               try {
-                return walletController.openapi[data.method].apply(null, data.params);
+                return walletController.openapi[data.method](...params);
               } catch (error) {
                 log.error('openapi error:', error);
-                throw error
+                throw error;
               }
             }
             break;
           case 'controller':
           default:
-            if (data.method) {
+            if (isCallableMethod(walletController, data.method)) {
               try {
-                return walletController[data.method].apply(null, data.params);
+                return walletController[data.method](...params);
               } catch (error) {
                 log.error('controller error:', error);
-                throw error
+                throw error;
               }
-              // return walletController[data.method].apply(null, data.params);
             }
         }
       }
@@ -176,31 +230,41 @@ browserRuntimeOnConnect((port) => {
     return;
   }
 
+  const sessionId = port.sender?.tab?.id;
+  const trustedOrigin = getTrustedPageOrigin(port.sender);
+  if (sessionId === undefined || !trustedOrigin) {
+    log.warn('rejected page-provider port from', port.sender?.id, port.sender?.url);
+    port.disconnect();
+    return;
+  }
+
+  // Always create a fresh per-port session bound to the browser-verified origin so a same-tab
+  // navigation cannot inherit a previous origin's session or skip origin updates via tabCheckin.
+  const session = sessionService.createSession(sessionId, {
+    origin: trustedOrigin,
+    name: '',
+    icon: ''
+  });
+
   const pm = new PortMessage(port);
+  // for background push to respective page
+  session.pushMessage = (event, data) => {
+    pm.send('message', { event, data });
+  };
+
   pm.listen(async (data) => {
     if (!appStoreLoaded) {
       // Return a pending state if app is not loaded yet
       return { error: 'App is initializing, please try again shortly' };
     }
 
-    const sessionId = port.sender?.tab?.id;
-    const session = sessionService.getOrCreateSession(sessionId);
-
     const req = { data, session, port };
-    // for background push to respective page
-    req.session.pushMessage = (event, data) => {
-      pm.send('message', { event, data });
-    };
-
     return providerController(req);
   });
 
   port.onDisconnect.addListener(() => {
-    // Clean up session if needed
-    const sessionId = port.sender?.tab?.id;
-    if (sessionId) {
-      // Consider session cleanup here if needed
-    }
+    // Only remove the tab's session entry if it still refers to this disconnected port's session.
+    sessionService.deleteSession(sessionId, session);
   });
 });
 
@@ -225,7 +289,6 @@ browserRuntimeOnInstalled((details) => {
 
 // MV3 keep-alive code
 if (MANIFEST_VERSION === 'mv3') {
-  const INTERNAL_STAYALIVE_PORT = 'CT_Internal_port_alive';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let alivePort: any = null;
 

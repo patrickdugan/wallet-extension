@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 
+import { psbtFromHex } from '@/background/utils/psbt';
+import { findNonSighashAllInputs } from '@/background/utils/toSignInputs';
 import { KEYRING_TYPE } from '@/shared/constant';
 import { KeystoneSignEnum } from '@/shared/constant/KeystoneSignType';
 import { SignPsbtOptions, TxType, WebsiteResult } from '@/shared/types';
@@ -76,6 +78,7 @@ export default function MultiSignPsbt({
     warning: '',
     allowQuickMultiSign: false
   });
+  const [hasBatchSighashRisk, setHasBatchSighashRisk] = useState(false);
 
   const [disclaimerVisible, setDisclaimerVisible] = useState(false);
 
@@ -86,6 +89,26 @@ export default function MultiSignPsbt({
       txError: '',
       currentIndex: 0
     });
+
+    // Inspect all PSBTs in the batch locally before ever allowing quick multi-sign so a
+    // non-SIGHASH_ALL request (SIGHASH_NONE / SIGHASH_SINGLE / ANYONECANPAY) cannot hide in an
+    // unviewed entry.
+    let riskyBatch = false;
+    for (let i = 0; i < psbtHexs.length; i++) {
+      try {
+        const psbt = psbtFromHex(psbtHexs[i]);
+        const toSignInputs = await wallet.formatOptionsToSignInputs(psbtHexs[i], options?.[i]);
+        if (findNonSighashAllInputs(psbt.data.inputs, toSignInputs).length > 0) {
+          riskyBatch = true;
+          break;
+        }
+      } catch {
+        // Unparseable or mismatched PSBT must be reviewed individually
+        riskyBatch = true;
+        break;
+      }
+    }
+    setHasBatchSighashRisk(riskyBatch);
 
     const website = session?.origin;
     if (website) {
@@ -302,7 +325,7 @@ export default function MultiSignPsbt({
             full
           />
 
-          {websiteResult.allowQuickMultiSign ? (
+          {websiteResult.allowQuickMultiSign && !hasBatchSighashRisk ? (
             <Button
               preset="primary"
               text={isAllSigned ? t('submit') : `(${signedCount}/${txInfo.psbtHexs.length}) ${t('signed')}`}

@@ -1,29 +1,43 @@
 import log from 'loglevel';
 
 import { PhishingMessageType } from '@/background/constant/PhishingMessageType';
-import phishingService from '@/background/service/phishing';
+import phishingService, { hostnameSuffixes } from '@/background/service/phishing';
 import { MANIFEST_VERSION } from '@/shared/constant';
 
 /**
  * True when `rawUrl` is this extension's own phishing warning page.
  *
- * Both call sites used `includes('index.html#/phishing')` on an attacker-influenced URL, so a
- * blacklisted site could skip the check by serving that path (or putting the extension URL in its
- * own query string). Identity checks parse the URL instead of substring-matching it.
+ * Identity checks parse the URL instead of substring-matching it so a blacklisted site cannot
+ * spoof the path or embed the extension URL in its query string.
  */
 function isPhishingWarningPage(rawUrl: string): boolean {
   try {
     const url = new URL(rawUrl);
-    const warningPage = new URL(chrome.runtime.getURL('index.html'));
+    const phishingPage = new URL(chrome.runtime.getURL('phishing.html'));
+    if (
+      url.protocol === phishingPage.protocol &&
+      url.host === phishingPage.host &&
+      url.pathname === phishingPage.pathname
+    ) {
+      return true;
+    }
+    const legacyWarningPage = new URL(chrome.runtime.getURL('index.html'));
     return (
-      url.protocol === warningPage.protocol &&
-      url.host === warningPage.host &&
-      url.pathname === warningPage.pathname &&
+      url.protocol === legacyWarningPage.protocol &&
+      url.host === legacyWarningPage.host &&
+      url.pathname === legacyWarningPage.pathname &&
       url.hash.startsWith('#/phishing')
     );
   } catch {
     return false;
   }
+}
+
+function isExtensionPageSender(sender: chrome.runtime.MessageSender): boolean {
+  if (!sender || sender.id !== chrome.runtime.id || typeof sender.url !== 'string') {
+    return false;
+  }
+  return sender.url.startsWith(chrome.runtime.getURL(''));
 }
 
 /**
@@ -107,6 +121,10 @@ class PhishingController {
         }
 
         case PhishingMessageType.SKIP_PHISHING_PROTECTION: {
+          if (sender.id !== chrome.runtime.id || !isPhishingWarningPage(sender.url || '')) {
+            sendResponse({ error: 'Unauthorized sender' });
+            return false;
+          }
           if (!message.hostname) {
             sendResponse({ error: 'Missing hostname parameter' });
             return false;
@@ -122,6 +140,10 @@ class PhishingController {
         }
 
         case PhishingMessageType.FORCE_UPDATE_PHISHING_LIST: {
+          if (!isExtensionPageSender(sender)) {
+            sendResponse({ error: 'Unauthorized sender' });
+            return false;
+          }
           phishingService
             .forceUpdate()
             .then(() => sendResponse({ success: true }))
@@ -195,7 +217,7 @@ class PhishingController {
         timestamp: Date.now().toString() // Add timestamp to prevent caching
       });
 
-      const redirectUrl = chrome.runtime.getURL(`index.html#/phishing?${params}`);
+      const redirectUrl = chrome.runtime.getURL(`phishing.html?${params}`);
       await chrome.tabs.update(tabId, { url: redirectUrl, active: true });
     } catch (error) {
       log.error('[Phishing] Failed to redirect tab:', error);
@@ -250,9 +272,15 @@ class PhishingController {
       const config = phishingService.getConfig();
       const hosts = config.hosts || [];
 
-      // Hosts the user chose to proceed to this session must not be redirected back.
-      const proceeded = new Set(phishingService.getTemporaryWhitelist());
-      const rules = this.createPhishingRules(hosts.filter((host) => !proceeded.has(host)));
+      // Hosts (and apex domains of subdomains) the user chose to proceed to this session must not
+      // be redirected back to the warning page by DNR rules.
+      const proceededRulesToSkip = new Set<string>();
+      for (const whitelistedHost of phishingService.getTemporaryWhitelist()) {
+        for (const suffix of hostnameSuffixes(whitelistedHost)) {
+          proceededRulesToSkip.add(suffix);
+        }
+      }
+      const rules = this.createPhishingRules(hosts.filter((host) => !proceededRulesToSkip.has(host)));
 
       // One call, so a failure to add cannot leave the rule set empty (the removal used to be a
       // separate await). An empty blacklist now clears stale rules instead of returning early.
@@ -305,7 +333,7 @@ class PhishingController {
           type: chrome.declarativeNetRequest.RuleActionType.REDIRECT,
           redirect: {
             url: chrome.runtime.getURL(
-              `index.html#/phishing?hostname=${encodeURIComponent(domain)}&timestamp=${Date.now()}`
+              `phishing.html?hostname=${encodeURIComponent(domain)}&timestamp=${Date.now()}`
             )
           }
         },

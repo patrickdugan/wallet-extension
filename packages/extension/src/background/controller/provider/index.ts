@@ -15,7 +15,7 @@ export default async (req) => {
     data: { method }
   } = req;
 
-  if (internalMethod[method]) {
+  if (typeof method === 'string' && Object.prototype.hasOwnProperty.call(internalMethod, method)) {
     return internalMethod[method](req);
   }
 

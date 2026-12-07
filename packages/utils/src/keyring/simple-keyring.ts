@@ -128,10 +128,11 @@ export class SimpleKeyring extends EventEmitter {
       throw new Error('Invalid external public key format');
     }
 
-    // Compute ECDH shared point using secp256k1
-    const sharedPoint = noble_secp256k1.getSharedSecret(privateKey, externalPubKeyBytes);
+    // Compute uncompressed ECDH shared point (65 bytes: 0x04 || x || y) using secp256k1.
+    // Pass `false` explicitly so future @noble/secp256k1 upgrades do not silently change output length.
+    const sharedPoint = noble_secp256k1.getSharedSecret(privateKey, externalPubKeyBytes, false);
 
-    // SHA256 hash of shared point (excluding prefix byte for x-coordinate only)
+    // SHA256 hash of the 64-byte uncompressed shared point coordinates (x || y, excluding the 0x04 prefix).
     const sharedSecret = sha256(sharedPoint.slice(1));
 
     return {

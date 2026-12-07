@@ -58,6 +58,10 @@ export default function UnlockScreen() {
       // wallet home after unlock (the "window doesn't auto-close" bug), so let
       // BoostScreen own the routing — same as every other approval screen.
       if (isInNotification) {
+        const approval = await wallet.getApproval();
+        if (approval && !approval.lock) {
+          navigate('BoostScreen');
+        }
         return;
       }
 

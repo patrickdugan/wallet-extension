@@ -60,6 +60,27 @@ type CAT721TokenInfo = {
   collectionScriptHash: string
 }
 
+const TRUSTED_API_HOSTS = new Set([
+  'opcatlabs.io',
+  'wallet-api.opcatlabs.io',
+  'testnet-wallet-api.opcatlabs.io'
+]);
+
+/**
+ * Only accept remote endpoint overrides over HTTPS on trusted opcatlabs.io hosts.
+ */
+export function isTrustedEndpoint(candidate: unknown): candidate is string {
+  if (typeof candidate !== 'string' || !candidate) return false;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return TRUSTED_API_HOSTS.has(host) || host.endsWith('.opcatlabs.io');
+  } catch {
+    return false;
+  }
+}
+
 export class OpenApiService {
   store!: OpenApiStore;
   clientAddress = '';
@@ -92,8 +113,8 @@ export class OpenApiService {
     try {
       const config = await this.getWalletConfig();
       this.config = config;
-      if (config.endpoint && config.endpoint !== this.endpoint) {
-        this.endpoint = config.endpoint;
+      if (config.endpoint && config.endpoint !== this.endpoint && isTrustedEndpoint(config.endpoint)) {
+        this.endpoint = config.endpoint.replace(/\/+$/, '');
       }
     } catch (e) {
       console.error(e);
@@ -127,15 +148,17 @@ export class OpenApiService {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   httpGet = async (route: string, params: any) => {
     let url = this.endpoint + route;
-    let c = 0;
-    for (const id in params) {
-      if (c == 0) {
-        url += '?';
-      } else {
-        url += '&';
+    if (params && typeof params === 'object') {
+      const searchParams = new URLSearchParams();
+      for (const [key, val] of Object.entries(params)) {
+        if (val !== undefined && val !== null) {
+          searchParams.append(key, String(val));
+        }
       }
-      url += `${id}=${params[id]}`;
-      c++;
+      const query = searchParams.toString();
+      if (query) {
+        url += (url.includes('?') ? '&' : '?') + query;
+      }
     }
 
     const headers = new Headers();
@@ -152,7 +175,7 @@ export class OpenApiService {
       res = await fetch(new Request(url), { method: 'GET', headers, mode: 'cors', cache: 'default' });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (e: any) {
-      throw new Error('Network error: ' + e && e.message);
+      throw new Error('Network error: ' + (e?.message || String(e)));
     }
 
     return this.getRespData(res);
@@ -183,7 +206,7 @@ export class OpenApiService {
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (e: any) {
-      throw new Error('Network error: ' + e && e.message);
+      throw new Error('Network error: ' + (e?.message || String(e)));
     }
 
     return this.getRespData(res);
@@ -416,11 +439,11 @@ export class OpenApiService {
   }
 
   async getAddressCAT20TokenSummary(address: string, tokenId: string) {
-    return this.httpGet(`/v5/cat20/token-summary?address=${address}&tokenId=${tokenId}`, {});
+    return this.httpGet('/v5/cat20/token-summary', { address, tokenId });
   }
 
   async getAddressCAT20UtxoSummary(address: string, tokenId: string) {
-    return this.httpGet(`/v5/cat20/utxo-summary?address=${address}&tokenId=${tokenId}`, {});
+    return this.httpGet('/v5/cat20/utxo-summary', { address, tokenId });
   }
 
   async prepareTransferCAT20(
@@ -446,7 +469,7 @@ export class OpenApiService {
   }
 
   async getAddressCAT721CollectionSummary(address: string, collectionId: string) {
-    return this.httpGet(`/v5/cat721/collection-summary?address=${address}&collectionId=${collectionId}`, {});
+    return this.httpGet('/v5/cat721/collection-summary', { address, collectionId });
   }
 
   async prepareTransferCAT721(

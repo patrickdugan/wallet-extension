@@ -40,8 +40,6 @@ jobs:
 
       - name: Check if release already exists
         run: |
-          TAG_NAME=${{ github.ref_name }}
-
           # Check if release exists using GitHub CLI
           if gh release view "$TAG_NAME" > /dev/null 2>&1; then
             echo "❌ Error: Release $TAG_NAME already exists"
@@ -50,6 +48,7 @@ jobs:
 
           echo "✅ No existing release found for $TAG_NAME"
         env:
+          TAG_NAME: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install dependencies
@@ -65,11 +64,14 @@ jobs:
 
       - name: Get tag message
         id: tag_message
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          TAG_MESSAGE=$(git tag -l --format='%(contents)' ${{ github.ref_name }})
-          echo "message<<EOF" >> $GITHUB_OUTPUT
-          echo "$TAG_MESSAGE" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          TAG_MESSAGE=$(git tag -l --format='%(contents)' -- "$TAG_NAME")
+          EOF_DELIM="EOF_$(openssl rand -hex 12)"
+          echo "message<<${EOF_DELIM}" >> "$GITHUB_OUTPUT"
+          echo "$TAG_MESSAGE" >> "$GITHUB_OUTPUT"
+          echo "${EOF_DELIM}" >> "$GITHUB_OUTPUT"
 
       - name: Resolve zip file path
         id: zip_path

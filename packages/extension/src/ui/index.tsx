@@ -83,6 +83,12 @@ if (
   });
 }
 
+// Defense in depth alongside CSP `frame-ancestors 'none'`: refuse to initialize the privileged
+// wallet UI inside an iframe.
+if (window.self !== window.top) {
+  throw new Error('Wallet UI cannot be embedded in a frame');
+}
+
 const { PortMessage } = Message;
 
 const portMessageChannel = new PortMessage();

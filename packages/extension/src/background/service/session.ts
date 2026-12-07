@@ -7,6 +7,9 @@ export class Session {
 
   name = '';
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  pushMessage?: (event: string, data: any) => void;
+
   constructor(data) {
     if (data) {
       this.setProp(data);
@@ -42,7 +45,10 @@ const createSession = (id, data) => {
   return session;
 };
 
-const deleteSession = (id) => {
+const deleteSession = (id, expectedSession?: Session) => {
+  if (expectedSession && sessionMap.get(id) !== expectedSession) {
+    return;
+  }
   sessionMap.delete(id);
 };
 
@@ -77,6 +83,7 @@ const broadcastEvent = (ev, data?, origin?) => {
 export default {
   getSession,
   getOrCreateSession,
+  createSession,
   deleteSession,
   broadcastEvent
 };

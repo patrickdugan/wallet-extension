@@ -3,7 +3,7 @@ import { Card, Column, Content, Footer, Header, Image, Layout, Row, Text } from 
 import { useI18n } from '@/ui/hooks/useI18n';
 import { useAppSummary, useReadApp } from '@/ui/state/accounts/hooks';
 import { fontSizes } from '@/ui/theme/font';
-import { shortDesc } from '@/ui/utils';
+import { openSafeExternalUrl, shortDesc } from '@/ui/utils';
 
 function AppItem({ info }: { info: AppInfo }) {
   const readApp = useReadApp();
@@ -12,7 +12,7 @@ function AppItem({ info }: { info: AppInfo }) {
     <Card
       preset="style1"
       onClick={() => {
-        if (info.url) window.open(info.url);
+        if (info.url) openSafeExternalUrl(info.url);
         readApp(info.id);
       }}>
       <Row full>
